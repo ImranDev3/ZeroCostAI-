@@ -1,0 +1,51 @@
+{
+  "name": "zerocostai",
+  "version": "1.0.0",
+  "description": "Free AI-powered coding assistant CLI that uses free AI APIs from a manifest file. No backend required.",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "zerocostai": "dist/cli/index.js",
+    "zci": "dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc && npm run copy:manifest",
+    "copy:manifest": "node scripts/copy-manifest.mjs",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js",
+    "clean": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true})\"",
+    "prepare": "npm run build",
+    "test": "echo \"No tests yet - add Vitest or similar\" && exit 0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "ai",
+    "cli",
+    "coding-assistant",
+    "free-ai",
+    "manifest",
+    "openai",
+    "anthropic",
+    "gemini",
+    "groq",
+    "ollama"
+  ],
+  "author": "ZeroCostAI Contributors",
+  "license": "MIT",
+  "dependencies": {
+    "chalk": "^5.3.0",
+    "ora": "^8.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "tsx": "^4.7.0",
+    "typescript": "^5.4.0"
+  }
+}
