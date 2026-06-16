@@ -8,6 +8,9 @@
  *   - models [--provider <id>]: list models
  *   - set-key <provider-id> <api-key>: persist a key to .env
  *   - --provider / --model global options to override defaults
+ *
+ * REPL slash commands (type `/help` for the list):
+ *   /init, /tools, /status, /clear, /history, /model, /provider, /help, /exit
  */
 
 import { config as loadDotenv } from 'dotenv';
@@ -27,22 +30,30 @@ import {
 } from '../providers/index.js';
 import type { Provider, ProviderConfig } from '../providers/types.js';
 import { Agent } from '../agent/index.js';
+import { SYSTEM_PROMPT } from '../agent/system-prompt.js';
 import { toolsList } from '../tools/index.js';
+import { buildProjectContext } from './init.js';
 
 // Load .env from the current working directory, not the install dir.
 loadDotenv({ path: resolvePath(process.cwd(), '.env') });
 
 const BANNER = `
-${chalk.bold.cyan('🧠 ZeroCostAI')} ${chalk.dim('v1.0.0')} ${chalk.green('· Free AI Coding Assistant')}
+${chalk.bold.cyan('🧠 ZeroCostAI')} ${chalk.dim('v1.1.0')} ${chalk.green('· Free AI Coding Assistant')}
 ${chalk.dim('Powered by free AI APIs from a manifest. No backend required.')}
 `;
 
 const HELP_TEXT = `${chalk.bold('Slash commands:')}
-  ${chalk.cyan('/help')}      Show this help
-  ${chalk.cyan('/provider')}  Show current provider & model
-  ${chalk.cyan('/clear')}     Clear conversation history
-  ${chalk.cyan('/history')}   Show message count
-  ${chalk.cyan('/exit')}      Exit the REPL
+  ${chalk.cyan('/help')}            Show this help
+  ${chalk.cyan('/init')}            Scan the current project and inject context into the prompt
+  ${chalk.cyan('/tools')}           List available tools
+  ${chalk.cyan('/status')}          Show current provider, model, and history stats
+  ${chalk.cyan('/provider [id] [model]')}
+                     Show or switch the active provider / model
+  ${chalk.cyan('/model <id>')}      Switch model on the current provider
+  ${chalk.cyan('/clear')}           Clear conversation history (keeps /init context)
+  ${chalk.cyan('/reset')}           Clear history AND revert the system prompt
+  ${chalk.cyan('/history')}         Show message count in the history
+  ${chalk.cyan('/exit')}            Exit the REPL
 `;
 
 interface GlobalOptions {
@@ -265,12 +276,49 @@ function registerSetKey(program: Command): void {
 /* Interactive REPL                                                    */
 /* ------------------------------------------------------------------ */
 
+interface ReplState {
+  providerId: string;
+  modelId: string;
+  provider: Provider;
+  agent: Agent;
+}
+
+function printStatus(state: ReplState): void {
+  const cfg = loadManifest().find((p) => p.id === state.providerId);
+  const providerName = cfg?.name ?? state.providerId;
+  const model = cfg?.models.find((m) => m.id === state.modelId);
+  console.log(
+    chalk.dim('  Provider: ') +
+      chalk.cyan(providerName) +
+      chalk.dim('  ·  Model: ') +
+      chalk.cyan(state.modelId) +
+      (model?.supportsTools ? chalk.green('  ·  tools ✓') : chalk.dim('  ·  no tools'))
+  );
+  console.log(
+    chalk.dim(`  History: ${state.agent.getMessageCount()} message(s) · System prompt: ${state.agent.getSystemPrompt().length} chars`)
+  );
+  console.log(
+    chalk.dim(`  Working dir: ${process.cwd()}`)
+  );
+}
+
+function printTools(): void {
+  console.log(chalk.bold('\nAvailable tools\n'));
+  for (const t of toolsList) {
+    console.log(`  ${chalk.cyan(t.name.padEnd(18))} ${chalk.dim(t.description)}`);
+  }
+  console.log();
+}
+
 async function runRepl(options: GlobalOptions): Promise<void> {
   const { providerId, modelId } = resolveProviderAndModel(options);
   const { provider } = buildProvider(providerId, modelId);
   const agent = new Agent(provider, modelId, toolsList);
 
+  const state: ReplState = { providerId, modelId, provider, agent };
+
   printStartupBanner(providerId, modelId);
+  printStatus(state);
 
   const rl = createInterface({ input, output, prompt: chalk.cyan('❯ ') });
   rl.prompt();
@@ -279,41 +327,152 @@ async function runRepl(options: GlobalOptions): Promise<void> {
 
   rl.on('line', async (raw) => {
     if (isProcessing) return; // Drop input while a turn is in flight
-    const input = raw.trim();
-    if (!input) {
+    const line = raw.trim();
+    if (!line) {
       rl.prompt();
       return;
     }
 
     // Slash commands
-    if (input.startsWith('/')) {
-      const [cmd] = input.split(/\s+/);
+    if (line.startsWith('/')) {
+      const parts = line.split(/\s+/);
+      const cmd = parts[0];
+      const args = parts.slice(1);
       switch (cmd) {
         case '/exit':
-        case '/quit':
+        case '/quit': {
           console.log(chalk.dim('Goodbye! 👋'));
           rl.close();
           return;
-        case '/help':
+        }
+        case '/help': {
           console.log(HELP_TEXT);
           break;
-        case '/provider':
-        case '/model':
-          console.log(
-            chalk.dim(`Provider: ${chalk.cyan(providerId)} · Model: ${chalk.cyan(modelId)}`)
-          );
+        }
+        case '/tools': {
+          printTools();
           break;
-        case '/clear':
+        }
+        case '/status': {
+          printStatus(state);
+          break;
+        }
+        case '/provider': {
+          if (args.length === 0) {
+            console.log(
+              chalk.dim(`Provider: ${chalk.cyan(state.providerId)} · Model: ${chalk.cyan(state.modelId)}`)
+            );
+            console.log(
+              chalk.dim('Usage: /provider <id> [model-id]  (e.g. /provider gemini gemini-1.5-flash)')
+            );
+            break;
+          }
+          try {
+            const newProviderId = args[0];
+            const newModelId = args[1]; // may be undefined -> use default
+            const cfg = loadManifest().find((p) => p.id === newProviderId);
+            if (!cfg) {
+              console.log(chalk.red(`Unknown provider "${newProviderId}". Try /tools to list provider ids via the manifest.`));
+              break;
+            }
+            const modelToUse = newModelId ?? cfg.models[0]?.id;
+            if (!modelToUse) {
+              console.log(chalk.red(`Provider "${newProviderId}" has no models.`));
+              break;
+            }
+            if (!cfg.models.some((m) => m.id === modelToUse)) {
+              console.log(
+                chalk.red(
+                  `Unknown model "${modelToUse}" for provider "${newProviderId}". Available: ${cfg.models.map((m) => m.id).join(', ')}`
+                )
+              );
+              break;
+            }
+            const built = buildProvider(newProviderId, modelToUse);
+            state.providerId = newProviderId;
+            state.modelId = modelToUse;
+            state.provider = built.provider;
+            state.agent.setProvider(built.provider, modelToUse);
+            console.log(
+              chalk.green(`✔ Switched to ${chalk.cyan(cfg.name)} · ${chalk.cyan(modelToUse)}`)
+            );
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.log(chalk.red('✘ ') + msg);
+          }
+          break;
+        }
+        case '/model': {
+          if (args.length === 0) {
+            console.log(chalk.dim(`Current model: ${chalk.cyan(state.modelId)}`));
+            console.log(chalk.dim('Usage: /model <model-id>'));
+            break;
+          }
+          try {
+            const cfg = loadManifest().find((p) => p.id === state.providerId);
+            if (!cfg) {
+              console.log(chalk.red('Current provider not in manifest.'));
+              break;
+            }
+            if (!cfg.models.some((m) => m.id === args[0])) {
+              console.log(
+                chalk.red(
+                  `Unknown model "${args[0]}" for ${cfg.name}. Available: ${cfg.models.map((m) => m.id).join(', ')}`
+                )
+              );
+              break;
+            }
+            state.modelId = args[0];
+            state.agent.setModel(args[0]);
+            console.log(chalk.green(`✔ Model switched to ${chalk.cyan(args[0])}`));
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            console.log(chalk.red('✘ ') + msg);
+          }
+          break;
+        }
+        case '/init': {
+          const spinner = ora({ text: 'Scanning project...', color: 'cyan' }).start();
+          try {
+            const ctx = buildProjectContext(process.cwd());
+            const base = agent.getSystemPrompt();
+            const merged = base.includes('## Project context')
+              ? // Replace a previously injected context
+                base.replace(/## Project context[\s\S]*$/, '').trimEnd() + '\n\n' + ctx
+              : base + '\n\n' + ctx;
+            agent.setSystemPrompt(merged);
+            spinner.stop();
+            console.log(chalk.green(`✔ Injected project context (${ctx.length} chars).`));
+            console.log(
+              chalk.dim('  The model now has a summary of this project. Ask away!')
+            );
+          } catch (err) {
+            spinner.stop();
+            const msg = err instanceof Error ? err.message : String(err);
+            console.log(chalk.red('✘ /init failed: ') + msg);
+          }
+          break;
+        }
+        case '/clear': {
           agent.reset();
-          console.log(chalk.green('✔ Conversation history cleared.'));
+          console.log(chalk.green('✔ Conversation history cleared (system prompt kept).'));
           break;
-        case '/history':
+        }
+        case '/reset': {
+          agent.setSystemPrompt(SYSTEM_PROMPT);
+          agent.reset();
+          console.log(chalk.green('✔ History cleared and system prompt reverted to default.'));
+          break;
+        }
+        case '/history': {
           console.log(
-            chalk.dim(`History has ${agent.getHistory().length} message(s).`)
+            chalk.dim(`History has ${state.agent.getMessageCount()} message(s) (excluding the system prompt).`)
           );
           break;
-        default:
+        }
+        default: {
           console.log(chalk.red(`Unknown command: ${cmd}. Type /help.`));
+        }
       }
       rl.prompt();
       return;
@@ -325,7 +484,7 @@ async function runRepl(options: GlobalOptions): Promise<void> {
       // Suppress the per-tool console.log so the spinner stays clean.
       const originalLog = console.log;
       console.log = () => {};
-      const answer = await agent.run(input);
+      const answer = await agent.run(line);
       console.log = originalLog;
       spinner.stop();
       console.log('\n' + chalk.bold.green('ZeroCostAI> ') + answer + '\n');
@@ -365,7 +524,7 @@ export async function main(argv: string[]): Promise<void> {
   program
     .name('zerocostai')
     .description('ZeroCostAI - Free AI-powered coding assistant')
-    .version('1.0.0')
+    .version('1.1.0')
     .option('-p, --provider <id>', 'Default provider to use (overrides ZCAI_DEFAULT_PROVIDER)')
     .option('-m, --model <id>', 'Default model to use (overrides ZCAI_DEFAULT_MODEL)');
 

@@ -1,6 +1,6 @@
 {
   "name": "zerocostai",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Free AI-powered coding assistant CLI that uses free AI APIs from a manifest file. No backend required.",
   "type": "module",
   "main": "dist/index.js",
@@ -20,7 +20,8 @@
     "start": "node dist/index.js",
     "clean": "node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true})\"",
     "prepare": "npm run build",
-    "test": "echo \"No tests yet - add Vitest or similar\" && exit 0"
+    "test": "echo \"No unit tests yet - add Vitest or similar\" && exit 0",
+    "test:smoke": "npm run build && node scripts/smoke-test.mjs"
   },
   "engines": {
     "node": ">=18.0.0"
@@ -41,6 +42,8 @@
   "license": "MIT",
   "dependencies": {
     "chalk": "^5.3.0",
+    "dotenv": "^16.4.5",
+    "glob": "^10.3.10",
     "ora": "^8.0.1"
   },
   "devDependencies": {

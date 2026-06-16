@@ -28,6 +28,8 @@ A **manifest-driven** coding assistant that talks directly to free tiers of Open
 - 🚀 **Zero Backend** — All API calls are made directly from your machine
 - 🛠️ **Tool Calling** — Lets models actually do work: read files, edit code, run commands
 - 🎨 **Beautiful CLI** — Colorized output, spinners, and clean tables
+- 🧭 **Smart Project Onboarding** — Run `/init` to auto-inject a summary of your codebase into the prompt
+- 🧰 **Tool Browser** — `/tools` lists all actions the model can take; `/status` shows live state
 
 ---
 
@@ -77,7 +79,7 @@ zerocostai
 You'll see a banner, then a `❯` prompt. Type a coding task and press Enter.
 
 ```text
-🧠 ZeroCostAI v1.0.0 · Free AI Coding Assistant
+🧠 ZeroCostAI v1.1.0 · Free AI Coding Assistant
 Powered by free AI APIs from a manifest. No backend required.
 
   Provider: OpenAI · Model: gpt-4o-mini
@@ -85,6 +87,8 @@ Powered by free AI APIs from a manifest. No backend required.
 
 ❯ add a function to my utils.ts file that deep-clones objects
 ```
+
+> 💡 **First thing to try in a new project:** type `/init`. ZeroCostAI will scan the current directory, detect the project type, and inject a compact summary (tree, key files, README snippet) into the system prompt so the model knows your codebase.
 
 ### Single Prompt Mode
 
@@ -95,14 +99,18 @@ zerocostai chat "fix the bug in src/auth.ts" --provider anthropic --model claude
 
 ### Slash Commands (REPL)
 
-| Command      | Description                           |
-|--------------|---------------------------------------|
-| `/help`      | Show available slash commands         |
-| `/provider`  | Show current provider and model       |
-| `/model`     | Alias for `/provider`                 |
-| `/clear`     | Clear conversation history            |
-| `/history`   | Show message count in the history     |
-| `/exit`      | Exit the REPL                         |
+| Command                | Description                                                      |
+|------------------------|------------------------------------------------------------------|
+| `/help`                | Show all available slash commands                                |
+| `/init`                | Scan the current project and inject context into the prompt      |
+| `/tools`               | List the actions the model can take (read/write/edit/run/...)   |
+| `/status`              | Show active provider, model, history size, and working dir       |
+| `/provider [id] [id]`  | Show or switch the active provider / model                       |
+| `/model <id>`          | Switch model on the current provider                             |
+| `/clear`               | Clear conversation history (keeps system prompt)                 |
+| `/reset`               | Clear history AND revert system prompt to the default            |
+| `/history`             | Show message count in the history                                |
+| `/exit` (or `/quit`)   | Exit the REPL                                                    |
 
 ### Switch Provider / Model
 
@@ -115,7 +123,24 @@ zerocostai --provider ollama --model codellama
 export ZCAI_DEFAULT_PROVIDER=groq
 export ZCAI_DEFAULT_MODEL=llama-3.1-70b-versatile
 zerocostai
+
+# Or live, inside the REPL
+❯ /provider anthropic
+✔ Switched to Anthropic Claude · claude-3-haiku-20240307
+❯ /model claude-3-5-sonnet-20240620
+✔ Model switched to claude-3-5-sonnet-20240620
 ```
+
+### Onboarding a project with `/init`
+
+When you first `cd` into a new codebase, run `/init` inside the REPL. ZeroCostAI will:
+
+- Detect the project type and primary language (Node/TS, Python, Rust, Go, …)
+- Render a tree of the top three levels (skipping `node_modules`, `.git`, `dist`, etc.)
+- Inline previews of the most important files: `package.json`, `tsconfig.json`, `README.md`, `Dockerfile`, `pyproject.toml`, `Cargo.toml`, etc.
+- Append a “Notes for the assistant” section so the model uses the right tools
+
+Re-running `/init` replaces the previously injected context.
 
 ---
 
@@ -208,6 +233,7 @@ zerocostai/
 │   │   ├── system-prompt.ts      # Default system prompt
 │   │   └── index.ts              # Agent with iterative tool-call loop
 │   ├── cli/
+│   │   ├── init.ts               # /init — project scanner, builds context prompt
 │   │   └── index.ts              # Commander.js CLI, REPL, slash commands
 │   └── index.ts                  # Shebang entry point
 ├── package.json

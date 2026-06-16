@@ -18,24 +18,35 @@ export class Agent {
   private model: string;
   private tools: Tool[];
   private history: Message[];
+  private baseSystemPrompt: string;
   public maxIterations: number;
 
   constructor(provider: Provider, model: string, tools: Tool[]) {
     this.provider = provider;
     this.model = model;
     this.tools = tools;
-    this.history = [{ role: 'system', content: SYSTEM_PROMPT }];
+    this.baseSystemPrompt = SYSTEM_PROMPT;
+    this.history = [{ role: 'system', content: this.baseSystemPrompt }];
     this.maxIterations = 15;
   }
 
-  /** Replace the conversation history (e.g. for /clear). */
+  /**
+   * Replace the conversation history (e.g. for /clear). Keeps the
+   * current base system prompt (which may have been augmented by
+   * `/init` with project context).
+   */
   reset(): void {
-    this.history = [{ role: 'system', content: SYSTEM_PROMPT }];
+    this.history = [{ role: 'system', content: this.baseSystemPrompt }];
   }
 
   /** Read-only access to the history. */
   getHistory(): Message[] {
     return this.history;
+  }
+
+  /** The number of user/assistant/tool messages (excludes the system prompt). */
+  getMessageCount(): number {
+    return Math.max(0, this.history.length - 1);
   }
 
   /** Update the model used for subsequent turns. */
@@ -47,6 +58,26 @@ export class Agent {
   setProvider(provider: Provider, model: string): void {
     this.provider = provider;
     this.model = model;
+  }
+
+  /**
+   * Replace the system prompt used for subsequent turns. Used by
+   * `/init` to inject project context, and by `/clear` to revert to
+   * the default. The first history message is updated in place so the
+   * next turn sees the new prompt.
+   */
+  setSystemPrompt(prompt: string): void {
+    this.baseSystemPrompt = prompt;
+    if (this.history.length > 0 && this.history[0].role === 'system') {
+      this.history[0] = { role: 'system', content: prompt };
+    } else {
+      this.history.unshift({ role: 'system', content: prompt });
+    }
+  }
+
+  /** Read the current base system prompt. */
+  getSystemPrompt(): string {
+    return this.baseSystemPrompt;
   }
 
   /**
